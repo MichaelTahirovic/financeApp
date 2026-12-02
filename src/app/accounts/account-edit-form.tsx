@@ -11,8 +11,8 @@ interface HistoryDraft {
 }
 
 /**
- * Inline editor for one account: current value plus editable monthly history.
- * Current value updates flow_accounts.amount; history rows upsert into
+ * Inline editor for one account: name, current value, plus editable monthly history.
+ * Name and current value update flow_accounts; history rows upsert into
  * account_history on (account_id, month).
  */
 export default function AccountEditForm({
@@ -26,6 +26,7 @@ export default function AccountEditForm({
 }) {
   const router = useRouter();
   const sortedHistory = [...history].sort((a, b) => b.month.localeCompare(a.month));
+  const [name, setName] = useState(account.name);
   const [currentValue, setCurrentValue] = useState(String(account.amount));
   const [hidden, setHidden] = useState(account.hidden);
   const [isAnnual, setIsAnnual] = useState(account.is_annual_subscription);
@@ -77,6 +78,13 @@ export default function AccountEditForm({
     } = await supabase.auth.getUser();
     if (!user) {
       setError("Not signed in.");
+      setSaving(false);
+      return;
+    }
+
+    const trimmedName = name.trim();
+    if (!trimmedName) {
+      setError("Account name is required.");
       setSaving(false);
       return;
     }
@@ -137,6 +145,7 @@ export default function AccountEditForm({
     const { error: updateError } = await supabase
       .from("flow_accounts")
       .update({
+        name: trimmedName,
         amount: Number(currentValue) || 0,
         hidden,
         is_annual_subscription: account.kind === "payable" && isAnnual,
@@ -157,6 +166,17 @@ export default function AccountEditForm({
 
   return (
     <form onSubmit={handleSave} className="mt-2 flex flex-col gap-2 border-t pt-2">
+      <label className="flex items-center gap-2 text-sm">
+        <span className="w-32 text-gray-600">Name</span>
+        <input
+          type="text"
+          required
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          className="min-w-0 flex-1 rounded border px-2 py-1"
+        />
+      </label>
+
       <label className="flex items-center gap-2 text-sm">
         <span className="w-32 text-gray-600">Current value</span>
         <input
