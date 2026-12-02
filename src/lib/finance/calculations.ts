@@ -5,6 +5,7 @@ import type {
   FlowAccount,
   IncomeHistory,
   IncomeItem,
+  MonthlySnapshot,
   PurchaseType,
   Subscription,
   SubscriptionHistory,
@@ -227,6 +228,127 @@ export function budgetSpend(month: string, budgets: Budget[], expenses: Expense[
       .filter((e) => e.budget_id === budget.id && inMonth(e.occurred_on, month))
       .reduce((sum, e) => sum + Number(e.amount), 0),
   }));
+}
+
+export interface ResolvedMonthBudgets {
+  rows: BudgetSpend[];
+  totalLimit: number;
+  totalSpent: number;
+  fromSnapshot: boolean;
+}
+
+/**
+ * Resolve budget rows and totals for any month.
+ * - For `now` (current month), uses live `budgets` + `expenses`.
+ * - For past months, prefers the archived `monthly_snapshots` entry when present
+ *   (preserving historical limits and any budgets deleted later, while still
+ *   recomputing live expense totals for budgets that still exist).
+ * - Falls back to live `budgets` + `expenses` when no snapshot exists.
+ */
+export function resolveMonthBudgets(
+  month: string,
+  now: string,
+  budgets: Budget[],
+  expenses: Expense[],
+  snapshots: MonthlySnapshot[]
+): ResolvedMonthBudgets {
+  if (month < now) {
+    const snap = snapshots.find((s) => s.month.slice(0, 7) === month);
+    if (snap && Array.isArray(snap.budgets) && snap.budgets.length > 0) {
+      const liveById = new Map(budgets.map((b) => [b.id, b]));
+      const rows: BudgetSpend[] = snap.budgets
+        .map((sb) => {
+          const live = liveById.get(sb.id);
+          const budgetObj: Budget = {
+            id: sb.id,
+            user_id: live?.user_id ?? snap.user_id,
+            name: sb.name,
+            monthly_limit: Number(sb.limit) || 0,
+            limit_percent: sb.limitPercent ?? null,
+            emoji: sb.emoji ?? null,
+            created_at: live?.created_at ?? `${month}-01T00:00:00.000Z`,
+          };
+          const spent = live
+            ? expenses
+                .filter((e) => e.budget_id === sb.id && inMonth(e.occurred_on, month))
+                .reduce((sum, e) => sum + Number(e.amount), 0)
+            : Number(sb.spent) || 0;
+          return { budget: budgetObj, spent };
+        })
+        .sort((a, b) => a.budget.name.localeCompare(b.budget.name));
+
+      const totalLimit = rows.reduce((sum, r) => sum + Number(r.budget.monthly_limit), 0);
+      const totalSpent = rows.reduce((sum, r) => sum + r.spent, 0);
+      return { rows, totalLimit, totalSpent, fromSnapshot: true };
+    }
+  }
+
+  const rows = budgetSpend(month, budgets, expenses);
+  const totalLimit = rows.reduce((sum, r) => sum + Number(r.budget.monthly_limit), 0);
+  const totalSpent = rows.reduce((sum, r) => sum + r.spent, 0);
+  return { rows, totalLimit, totalSpent, fromSnapshot: false };
+}
+
+export interface CumulativeBudgetDeviation {
+  totalSpent: number;
+  totalBudget: number;
+  /** Positive = over budget (spent > budget); negative = under budget (spent < budget). */
+  deviation: number;
+  monthsCount: number;
+}
+
+/**
+ * Cumulative deviation of total budgeted spending from total budget across all
+ * tracked months up through `now`:
+ * - Every archived snapshot month with budgets
+ * - Every prior month with budgeted expenses (fallback if snapshots weren't archived)
+ * - The current month (`now`) when budgets exist
+ */
+export function cumulativeBudgetDeviation(
+  now: string,
+  budgets: Budget[],
+  expenses: Expense[],
+  snapshots: MonthlySnapshot[]
+): CumulativeBudgetDeviation {
+  const trackedMonths = new Set<string>();
+
+  if (budgets.length > 0) {
+    trackedMonths.add(now);
+  }
+
+  for (const snap of snapshots) {
+    const m = snap.month.slice(0, 7);
+    if (m && m < now && Array.isArray(snap.budgets) && snap.budgets.length > 0) {
+      trackedMonths.add(m);
+    }
+  }
+
+  if (budgets.length > 0) {
+    for (const e of expenses) {
+      if (e.budget_id) {
+        const m = e.occurred_on.slice(0, 7);
+        if (m && m < now) {
+          trackedMonths.add(m);
+        }
+      }
+    }
+  }
+
+  let totalSpent = 0;
+  let totalBudget = 0;
+  for (const m of trackedMonths) {
+    const resolved = resolveMonthBudgets(m, now, budgets, expenses, snapshots);
+    totalSpent += resolved.totalSpent;
+    totalBudget += resolved.totalLimit;
+  }
+
+  const deviation = Math.round((totalSpent - totalBudget) * 100) / 100;
+  return {
+    totalSpent: Math.round(totalSpent * 100) / 100,
+    totalBudget: Math.round(totalBudget * 100) / 100,
+    deviation,
+    monthsCount: trackedMonths.size,
+  };
 }
 
 // A fixed palette; a purchase type with no stored colour gets one derived

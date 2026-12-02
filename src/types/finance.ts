@@ -90,3 +90,27 @@ export interface Expense {
   occurred_time: string | null;
   created_at: string;
 }
+
+export interface SnapshotBudget {
+  id: string;
+  name: string;
+  emoji: string | null;
+  limit: number;
+  limitPercent: number | null;
+  spent: number;
+}
+
+export interface MonthlySnapshot {
+  id: string;
+  user_id: string;
+  month: string; // first day of month, YYYY-MM-DD
+  budgets: SnapshotBudget[];
+  totals?: {
+    netWorth?: number;
+    revenue?: number;
+    spend?: number;
+    cashFlow?: number;
+    netWorthChange?: number;
+  };
+  created_at: string;
+}

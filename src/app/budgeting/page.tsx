@@ -1,17 +1,15 @@
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import {
-  budgetSpend,
   currentMonth,
   formatCurrency,
   monthLabel,
 } from "@/lib/finance/calculations";
 import { ensureMonthlyRollover } from "@/lib/finance/rollover-server";
-import type { Budget, Expense, PurchaseType } from "@/types/finance";
+import type { Budget, Expense, MonthlySnapshot, PurchaseType } from "@/types/finance";
 import CardAddToggle from "@/components/card-add-toggle";
-import BudgetForm from "./budget-form";
 import ExpenseForm from "./expense-form";
-import BudgetListItem from "./budget-list-item";
+import BudgetsSection from "./budgets-section";
 import RecentPurchases from "./recent-purchases";
 import { PurchaseSelectionProvider } from "./purchase-selection";
 
@@ -32,6 +30,7 @@ export default async function BudgetingPage() {
     { data: purchaseTypes },
     { data: incomeItems },
     { data: subscriptions },
+    { data: snapshots },
   ] = await Promise.all([
     supabase.from("budgets").select("*").order("name"),
     supabase
@@ -42,13 +41,17 @@ export default async function BudgetingPage() {
     supabase.from("purchase_types").select("*").order("created_at"),
     supabase.from("income_items").select("*"),
     supabase.from("subscriptions").select("*"),
+    supabase
+      .from("monthly_snapshots")
+      .select("*")
+      .eq("user_id", user.id)
+      .order("month", { ascending: false }),
   ]);
 
   const budgetList = (budgets ?? []) as Budget[];
   const expenseList = (expenses ?? []) as Expense[];
   const typeList = (purchaseTypes ?? []) as PurchaseType[];
-  const rows = budgetSpend(month, budgetList, expenseList);
-  const totalLimit = budgetList.reduce((sum, b) => sum + Number(b.monthly_limit), 0);
+  const snapshotList = (snapshots ?? []) as MonthlySnapshot[];
   const recent = expenseList; // RecentPurchases limits to 10 itself
 
   // Available cash flow this month = income - payments.
@@ -70,37 +73,14 @@ export default async function BudgetingPage() {
         </p>
       </div>
 
-      <section className="rounded border">
-        <h2 className="flex items-center justify-between gap-2 border-b px-4 py-2 text-lg font-medium">
-          <span>Budgets</span>
-          <CardAddToggle title="Add Budget">
-            <BudgetForm availableCashFlow={availableCashFlow} />
-          </CardAddToggle>
-        </h2>
-        <div className="px-4 py-2">
-          {rows.length === 0 ? (
-            <p className="py-1 text-sm text-gray-500">No budgets yet.</p>
-          ) : (
-            <ul className="flex flex-col gap-2 py-1">
-              {rows.map(({ budget, spent }) => (
-                <BudgetListItem
-                  key={budget.id}
-                  budget={budget}
-                  spent={spent}
-                  expenses={expenseList}
-                  types={typeList}
-                  month={month}
-                  availableCashFlow={availableCashFlow}
-                />
-              ))}
-            </ul>
-          )}
-        </div>
-        <div className="flex justify-between border-t px-4 py-2 font-bold">
-          <span>Total</span>
-          <span>{formatCurrency(totalLimit)}</span>
-        </div>
-      </section>
+      <BudgetsSection
+        currentMonth={month}
+        budgets={budgetList}
+        expenses={expenseList}
+        types={typeList}
+        snapshots={snapshotList}
+        availableCashFlow={availableCashFlow}
+      />
 
       <section className="rounded border">
         <h2 className="flex items-center justify-between gap-2 border-b px-4 py-2 text-lg font-medium">
